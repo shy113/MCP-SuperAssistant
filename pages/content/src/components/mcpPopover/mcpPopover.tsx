@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import { useCurrentAdapter, useUserPreferences, useMCPState } from '../../hooks';
 import PopoverPortal from './PopoverPortal';
 import TabPickerPanel from './TabPickerPanel';
+import McpToolsFlyout from './McpToolsFlyout';
 import { instructionsState } from '../sidebar/Instructions/InstructionManager';
 import { AutomationService } from '../../services/automation.service';
 import { createLogger } from '@extension/shared/lib/logger';
@@ -563,6 +564,44 @@ input:checked + .mcp-toggle-slider:before {
   .mcp-tab-flyout input[type="checkbox"] { accent-color: #8ab4f8 !important; }
 }
 @media (prefers-reduced-motion: reduce) { .mcp-tab-flyout { animation: none !important; } }
+.mcp-tools-flyout {
+  position: fixed !important;
+  width: min(330px, calc(100vw - 16px)) !important;
+  display: flex !important;
+  flex-direction: column !important;
+  border-radius: 12px !important;
+  overflow: hidden !important;
+  z-index: 2147483646 !important;
+  box-sizing: border-box !important;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, sans-serif !important;
+}
+.mcp-tools-flyout--down { animation: mcp-flyout-in-down 120ms cubic-bezier(0.2,0,0.2,1) !important; transform-origin: left top !important; }
+.mcp-tools-flyout--up   { animation: mcp-flyout-in-up   120ms cubic-bezier(0.2,0,0.2,1) !important; transform-origin: left bottom !important; }
+.mcp-tools-flyout input[type="checkbox"] { accent-color: #1a73e8 !important; }
+.mcp-tools-flyout.is-dark input[type="checkbox"] { accent-color: #8ab4f8 !important; }
+.mcp-tools-flyout .mcp-tools-list { scrollbar-width: thin; }
+.mcp-tools-flyout .mcp-tools-item-row:hover { background: rgba(26, 115, 232, 0.06) !important; }
+.mcp-tools-flyout.is-dark .mcp-tools-item-row:hover { background: rgba(138, 180, 248, 0.09) !important; }
+@media (prefers-reduced-motion: reduce) { .mcp-tools-flyout { animation: none !important; } }
+.mcp-attach-tooltip {
+  position: fixed !important;
+  max-width: 220px !important;
+  padding: 8px 11px !important;
+  transform: translateY(-50%) !important;
+  border-radius: 8px !important;
+  font-size: 12px !important;
+  line-height: 1.45 !important;
+  font-weight: 400 !important;
+  pointer-events: none !important;
+  z-index: 2147483647 !important;
+  box-sizing: border-box !important;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, sans-serif !important;
+  white-space: normal !important;
+  word-wrap: break-word !important;
+  animation: mcp-tip-fade 120ms ease !important;
+}
+@keyframes mcp-tip-fade { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .mcp-attach-tooltip { animation: none !important; } }
 `;
 function useInjectStyles() {
   useEffect(() => {
@@ -1073,7 +1112,7 @@ export const MCPPopover: React.FC<MCPPopoverProps> = ({ toggleStateManager, adap
     if (buttonRef.current) {
       const rect = buttonRef.current.getBoundingClientRect();
       const overlayWidth = 150; // fixed width from CSS (updated for 4 buttons)
-      const overlayHeight = 180; // approximate height for 4 buttons
+      const overlayHeight = hoverOverlayRef.current?.offsetHeight || 260;
 
       // Calculate position above the button
       let x = rect.right - overlayWidth + 10; // Align to right edge with some offset
@@ -1108,6 +1147,9 @@ export const MCPPopover: React.FC<MCPPopoverProps> = ({ toggleStateManager, adap
   }, [updateHoverOverlayPosition]);
 
   const handleMouseLeave = useCallback(() => {
+    if (hoverTimeoutRef.current) {
+      clearTimeout(hoverTimeoutRef.current);
+    }
     hoverTimeoutRef.current = setTimeout(() => {
       setIsHoverOverlayVisible(false);
     }, 200);
@@ -1120,8 +1162,70 @@ export const MCPPopover: React.FC<MCPPopoverProps> = ({ toggleStateManager, adap
   };
 
   const handleHoverOverlayLeave = () => {
-    setIsHoverOverlayVisible(false);
+    handleMouseLeave();
   };
+
+  // --- Attach button hover tooltip ---
+  const [attachTooltip, setAttachTooltip] = useState<{ left: number; top: number } | null>(null);
+  const attachTooltipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const hideAttachTooltip = useCallback(() => {
+    if (attachTooltipTimerRef.current) {
+      clearTimeout(attachTooltipTimerRef.current);
+      attachTooltipTimerRef.current = null;
+    }
+    setAttachTooltip(null);
+  }, []);
+
+  const showAttachTooltip = useCallback(
+    (e: React.MouseEvent<HTMLElement>) => {
+      hideAttachTooltip();
+      const btn = e.currentTarget;
+      attachTooltipTimerRef.current = setTimeout(() => {
+        if (!btn || !btn.isConnected) return;
+        const btnRect = btn.getBoundingClientRect();
+        const overlayEl = btn.closest('.mcp-hover-overlay');
+        const menuRect = overlayEl ? overlayEl.getBoundingClientRect() : btnRect;
+        const tipWidth = 220;
+        const gap = 2;
+        const pad = 8;
+        let left = menuRect.right + gap;
+        if (left + tipWidth > window.innerWidth - pad) {
+          left = Math.max(pad, menuRect.left - gap - tipWidth);
+        }
+        const top = Math.max(36, Math.min(window.innerHeight - 36, btnRect.top + btnRect.height / 2));
+        setAttachTooltip({ left, top });
+      }, 150);
+    },
+    [hideAttachTooltip],
+  );
+
+  // --- Quick MCP tools flyout state + hover-intent helpers ---
+  const [isToolsPanelOpen, setIsToolsPanelOpen] = useState(false);
+  const [toolsPanelAnchor, setToolsPanelAnchor] = useState<DOMRect | null>(null);
+  const toolsPanelTriggerRef = useRef<HTMLElement | null>(null);
+  const toolsOpenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const toolsCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const cancelToolsPanelOpen = useCallback(() => {
+    if (toolsOpenTimerRef.current) {
+      clearTimeout(toolsOpenTimerRef.current);
+      toolsOpenTimerRef.current = null;
+    }
+  }, []);
+
+  const cancelToolsPanelClose = useCallback(() => {
+    if (toolsCloseTimerRef.current) {
+      clearTimeout(toolsCloseTimerRef.current);
+      toolsCloseTimerRef.current = null;
+    }
+  }, []);
+
+  const closeToolsPanel = useCallback(() => {
+    cancelToolsPanelOpen();
+    cancelToolsPanelClose();
+    setIsToolsPanelOpen(false);
+  }, [cancelToolsPanelOpen, cancelToolsPanelClose]);
 
   // --- Standalone tab-picker flyout: open-state + hover-intent helpers ---
   const cancelTabPanelOpen = useCallback(() => {
@@ -1140,13 +1244,15 @@ export const MCPPopover: React.FC<MCPPopoverProps> = ({ toggleStateManager, adap
 
   const openTabPanel = useCallback(
     (el: HTMLElement) => {
+      hideAttachTooltip();
+      closeToolsPanel();
       cancelTabPanelOpen();
       cancelTabPanelClose();
       tabPanelTriggerRef.current = el;
       setTabPanelAnchor(el.getBoundingClientRect());
       setIsTabPanelOpen(true);
     },
-    [cancelTabPanelOpen, cancelTabPanelClose],
+    [hideAttachTooltip, closeToolsPanel, cancelTabPanelOpen, cancelTabPanelClose],
   );
 
   const closeTabPanel = useCallback(() => {
@@ -1154,6 +1260,75 @@ export const MCPPopover: React.FC<MCPPopoverProps> = ({ toggleStateManager, adap
     cancelTabPanelClose();
     setIsTabPanelOpen(false);
   }, [cancelTabPanelOpen, cancelTabPanelClose]);
+
+  const openToolsPanel = useCallback(
+    (el: HTMLElement) => {
+      hideAttachTooltip();
+      closeTabPanel();
+      cancelToolsPanelOpen();
+      cancelToolsPanelClose();
+      toolsPanelTriggerRef.current = el;
+      setToolsPanelAnchor(el.getBoundingClientRect());
+      setIsToolsPanelOpen(true);
+    },
+    [hideAttachTooltip, closeTabPanel, cancelToolsPanelOpen, cancelToolsPanelClose],
+  );
+
+  const scheduleToolsPanelOpen = useCallback(
+    (el: HTMLElement) => {
+      cancelToolsPanelOpen();
+      cancelToolsPanelClose();
+      toolsOpenTimerRef.current = setTimeout(() => openToolsPanel(el), 120);
+    },
+    [cancelToolsPanelOpen, cancelToolsPanelClose, openToolsPanel],
+  );
+
+  const scheduleToolsPanelClose = useCallback(() => {
+    cancelToolsPanelOpen();
+    cancelToolsPanelClose();
+    toolsCloseTimerRef.current = setTimeout(() => {
+      setIsToolsPanelOpen(false);
+      if (!hoverOverlayRef.current?.matches(':hover')) {
+        handleMouseLeave();
+      }
+    }, 280);
+  }, [cancelToolsPanelOpen, cancelToolsPanelClose, handleMouseLeave]);
+
+  const getToolsPanelAnchorRect = useCallback(
+    () =>
+      toolsPanelTriggerRef.current?.isConnected
+        ? toolsPanelTriggerRef.current.getBoundingClientRect()
+        : (toolsPanelAnchor as DOMRect),
+    [toolsPanelAnchor],
+  );
+
+  const handleToolsTriggerEnter = useCallback(
+    (e: React.MouseEvent<HTMLElement>) => {
+      cancelToolsPanelClose();
+      handleHoverOverlayEnter();
+      if (!isToolsPanelOpen) scheduleToolsPanelOpen(e.currentTarget);
+    },
+    [cancelToolsPanelClose, isToolsPanelOpen, scheduleToolsPanelOpen],
+  );
+
+  const handleToolsTriggerLeave = useCallback(() => {
+    cancelToolsPanelOpen();
+    if (isToolsPanelOpen) scheduleToolsPanelClose();
+  }, [cancelToolsPanelOpen, isToolsPanelOpen, scheduleToolsPanelClose]);
+
+  const handleToolsTriggerClick = useCallback(
+    (e: React.MouseEvent<HTMLElement>) => {
+      cancelToolsPanelOpen();
+      if (isToolsPanelOpen) closeToolsPanel();
+      else openToolsPanel(e.currentTarget);
+    },
+    [cancelToolsPanelOpen, isToolsPanelOpen, closeToolsPanel, openToolsPanel],
+  );
+
+  const handleToolsPanelPointerEnter = useCallback(() => {
+    cancelToolsPanelClose();
+    handleHoverOverlayEnter();
+  }, [cancelToolsPanelClose]);
 
   const scheduleTabPanelOpen = useCallback(
     (el: HTMLElement) => {
@@ -1218,8 +1393,9 @@ export const MCPPopover: React.FC<MCPPopoverProps> = ({ toggleStateManager, adap
       const isPopoverClick = popoverRef.current && popoverRef.current.contains(e.target as Node);
       const isPortalClick = document.getElementById('mcp-popover-portal')?.contains(e.target as Node);
       const isTabPanelClick = document.getElementById('mcp-tab-flyout')?.contains(e.target as Node);
+      const isToolsPanelClick = document.getElementById('mcp-tools-flyout')?.contains(e.target as Node);
 
-      if (!isButtonClick && !isPopoverClick && !isPortalClick && !isTabPanelClick) {
+      if (!isButtonClick && !isPopoverClick && !isPortalClick && !isTabPanelClick && !isToolsPanelClick) {
         setIsPopoverOpen(false);
       }
     };
@@ -1260,10 +1436,17 @@ export const MCPPopover: React.FC<MCPPopoverProps> = ({ toggleStateManager, adap
 
   // Cleanup hover + tab-panel timers on unmount
   useEffect(() => {
+    if (!isHoverOverlayVisible) hideAttachTooltip();
+  }, [isHoverOverlayVisible, hideAttachTooltip]);
+
+  useEffect(() => {
     return () => {
       if (hoverTimeoutRef.current) clearTimeout(hoverTimeoutRef.current);
       if (tabOpenTimerRef.current) clearTimeout(tabOpenTimerRef.current);
       if (tabCloseTimerRef.current) clearTimeout(tabCloseTimerRef.current);
+      if (toolsOpenTimerRef.current) clearTimeout(toolsOpenTimerRef.current);
+      if (toolsCloseTimerRef.current) clearTimeout(toolsCloseTimerRef.current);
+      if (attachTooltipTimerRef.current) clearTimeout(attachTooltipTimerRef.current);
     };
   }, []);
 
@@ -1330,6 +1513,23 @@ export const MCPPopover: React.FC<MCPPopoverProps> = ({ toggleStateManager, adap
         >
           <button
             className="mcp-hover-button"
+            data-mcp-tools-trigger="true"
+            onClick={handleToolsTriggerClick}
+            onMouseEnter={handleToolsTriggerEnter}
+            onMouseLeave={handleToolsTriggerLeave}
+            title="Manage MCP servers & tools"
+            type="button"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style={{ flexShrink: 0 }}>
+              <path d="M22.7 19l-9.1-9.1c.9-2.3.4-5-1.5-6.9-2-2-5-2.4-7.4-1.3L9 6 6 9 1.6 4.7C.4 7.1.9 10.1 2.9 12.1c1.9 1.9 4.6 2.4 6.9 1.5l9.1 9.1c.4.4 1 .4 1.4 0l2.3-2.3c.5-.4.5-1.1.1-1.4z"/>
+            </svg>
+            <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>MCP</span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, opacity: 0.75 }}>
+              <polyline points="9 18 15 12 9 6" />
+            </svg>
+          </button>
+          <button
+            className="mcp-hover-button"
             onClick={handleInsert}
             title="Insert instructions"
             type="button"
@@ -1341,8 +1541,13 @@ export const MCPPopover: React.FC<MCPPopoverProps> = ({ toggleStateManager, adap
           </button>
           <button
             className="mcp-hover-button"
-            onClick={handleAttach}
-            title="Attach instructions as file"
+            onClick={() => {
+              hideAttachTooltip();
+              void handleAttach();
+            }}
+            onMouseEnter={showAttachTooltip}
+            onMouseLeave={hideAttachTooltip}
+            aria-label="Attach instructions as file"
             type="button"
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style={{ flexShrink: 0 }}>
@@ -1623,6 +1828,52 @@ export const MCPPopover: React.FC<MCPPopoverProps> = ({ toggleStateManager, adap
           onPointerLeave={scheduleTabPanelClose}
         />
       )}
+      {isToolsPanelOpen && toolsPanelAnchor && (
+        <McpToolsFlyout
+          isDarkMode={isDarkMode}
+          anchorRect={toolsPanelAnchor}
+          getAnchorRect={getToolsPanelAnchorRect}
+          onClose={closeToolsPanel}
+          onPointerEnter={handleToolsPanelPointerEnter}
+          onPointerLeave={scheduleToolsPanelClose}
+        />
+      )}
+      {isHoverOverlayVisible &&
+        attachTooltip &&
+        !isTabPanelOpen &&
+        !isToolsPanelOpen &&
+        createPortal(
+          (() => {
+            const dk =
+              isDarkMode ||
+              !!document.body?.classList.contains('dark-theme') ||
+              !!document.documentElement?.classList.contains('dark-theme');
+            return (
+              <div
+                id="mcp-attach-tooltip"
+                role="tooltip"
+                className="mcp-attach-tooltip"
+                style={{
+                  left: attachTooltip.left,
+                  top: attachTooltip.top,
+                  background: dk ? '#2d2d2d' : '#ffffff',
+                  color: dk ? '#e8eaed' : '#202124',
+                  border: `1px solid ${dk ? '#444' : '#dadce0'}`,
+                  boxShadow: dk
+                    ? '0 8px 24px rgba(0,0,0,0.45), 0 2px 8px rgba(0,0,0,0.30)'
+                    : '0 8px 24px rgba(60,64,67,0.16), 0 2px 8px rgba(60,64,67,0.08)',
+                }}>
+                <div style={{ fontSize: 12, fontWeight: 600, lineHeight: 1.35, color: dk ? '#e8eaed' : '#202124' }}>
+                  Attach MCP instructions
+                </div>
+                <div style={{ fontSize: 11.5, fontWeight: 400, marginTop: 3, lineHeight: 1.45, color: dk ? '#9aa0a6' : '#5f6368' }}>
+                  Use on a new chat or after changing MCPs.
+                </div>
+              </div>
+            );
+          })(),
+          document.body,
+        )}
     </div>
   );
 };

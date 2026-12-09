@@ -442,19 +442,17 @@ export class AutomationService {
     const baseDelay = 1000 + (autoSubmitDelay || 0) * 1000;
 
     const check = () => {
+      const allBlocks = document.querySelectorAll('.function-block');
+      const latestBlock = allBlocks.length ? allBlocks[allBlocks.length - 1] : null;
+      const scope: ParentNode =
+        latestBlock?.closest(
+          'ms-chat-turn, model-response, message-content, [data-turn-id], .chat-turn-container, article, [data-message-author-role]',
+        ) || document;
       const running = !!document.querySelector('.function-block.exec-running');
       const pending = ((window as any).__mcpExecPending || 0) > 0;
-      const streaming = !!document.querySelector('.function-block.function-loading');
+      const streaming = !!scope.querySelector('.function-block.function-loading');
 
-      // Expected-vs-done: a card is "done" once its result body is rendered.
-      // Only count a panel toward "expected" if its block actually ENTERED execution
-      // (exec-running/success/error or still function-loading). A deduped, never-run
-      // card renders a panel that stays empty forever and carries none of those
-      // classes — excluding it stops that stale panel poisoning the gate and holding
-      // the submit hostage until the 60s cap. A just-finished card (exec-success set
-      // before its body inserts) is still counted-not-done, so no-skip is preserved;
-      // historical cards carry both class + body and cancel out.
-      const panels = document.querySelectorAll('.function-results-panel[data-call-id]');
+      const panels = scope.querySelectorAll('.function-results-panel[data-call-id]');
       let expected = 0;
       let done = 0;
       panels.forEach(p => {

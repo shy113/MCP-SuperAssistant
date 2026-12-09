@@ -430,8 +430,9 @@ export const containsJSONFunctionCalls = (block: HTMLElement): FunctionInfo => {
     });
   }
 
-  // Accept if it looks like JSON function call structure (lenient for streaming)
-  if (!(hasTypeField && (hasFunctionCall || hasParameter || looksLikeJSONStart))) {
+  // Tighten check to avoid hijacking ordinary JSON blocks that merely contain a "type" field
+  const hasStreamingFuncCall = /["']type["']s*:s*["']function_ca/i.test(content);
+  if (!(hasTypeField && (hasFunctionCall || hasStreamingFuncCall))) {
     if (CONFIG.debug) {
       logger.debug('[JSON Parser] Quick check failed - not JSON function call');
     }

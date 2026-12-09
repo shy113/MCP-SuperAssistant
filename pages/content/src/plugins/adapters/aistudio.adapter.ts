@@ -401,7 +401,7 @@ export class AIStudioAdapter extends BaseAdapterPlugin {
       ?? input.closest('footer')
       ?? input.parentElement) as HTMLElement | null;
     if (!container) return null;
-    return { input, container, submitButtonSelector: 'ms-run-button button, button[type="submit"]' };
+    return { input, container, submitButtonSelector: 'ms-run-button, ms-run-button button, button[aria-label="Run"], button[aria-label*="Send prompt"], button[type="submit"]' };
   }
 
   /**
@@ -1662,11 +1662,16 @@ export const insertTextToChatInput = (text: string): boolean => {
       const currentText = chatInput.value;
       // Add new line before and after the current text if there's existing content
       const formattedText = currentText ? `${currentText}\n\n${text}` : text;
-      chatInput.value = formattedText;
+      const nativeSetter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+      if (nativeSetter) {
+        nativeSetter.call(chatInput, formattedText);
+      } else {
+        chatInput.value = formattedText;
+      }
 
-      // Trigger input event to make AiStudio recognize the change
-      const inputEvent = new Event('input', { bubbles: true });
-      chatInput.dispatchEvent(inputEvent);
+      // Trigger InputEvent + change event so Angular detects the updated value
+      chatInput.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+      chatInput.dispatchEvent(new Event('change', { bubbles: true }));
 
       // Focus the textarea
       chatInput.focus();
@@ -1851,7 +1856,10 @@ export const submitChatInput = (maxWaitTime = 5000): Promise<boolean> => {
         // Function to check if button is enabled and click it
         const tryClickingButton = () => {
           const button = findSubmitButton();
+          if (finished) return;
           if (!button) {
+            finished = true;
+            if (intervalId) clearInterval(intervalId);
             logger.debug('Submit button no longer found');
             resolve(false);
             return;
@@ -1865,6 +1873,8 @@ export const submitChatInput = (maxWaitTime = 5000): Promise<boolean> => {
             button.classList.contains('disabled');
 
           if (!isDisabled) {
+            finished = true;
+            if (intervalId) clearInterval(intervalId);
             logger.debug('Submit button is enabled, clicking it');
             button.click();
             resolve(true);
@@ -1875,53 +1885,44 @@ export const submitChatInput = (maxWaitTime = 5000): Promise<boolean> => {
 
         // Set up a timer to periodically check if the button becomes enabled
         let elapsedTime = 0;
+        let finished = false;
         const checkInterval = 200; // Check every 200ms
 
         const intervalId = setInterval(() => {
+          if (finished) {
+            clearInterval(intervalId);
+            return;
+          }
           elapsedTime += checkInterval;
 
           tryClickingButton();
 
           // If we've waited too long, try alternative methods
-          if (elapsedTime >= maxWaitTime) {
+          if (!finished && elapsedTime >= maxWaitTime) {
+            finished = true;
             clearInterval(intervalId);
             logger.debug(`Button remained disabled for ${maxWaitTime}ms, trying alternative methods`);
 
-            // Method 2: Simulate Enter key press
-            logger.debug('Simulating Enter key press as fallback');
+            // Method 2: Simulate Cmd+Enter (macOS) or Ctrl+Enter (Windows/Linux)
+            const isMac = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
+            logger.debug(`Simulating ${isMac ? 'Cmd' : 'Ctrl'}+Enter key press as fallback`);
 
             // Focus the textarea first
             chatInput.focus();
 
-            // Create and dispatch keydown event (Enter key)
-            const keydownEvent = new KeyboardEvent('keydown', {
+            const keyOpts = {
               key: 'Enter',
               code: 'Enter',
               keyCode: 13,
               which: 13,
+              metaKey: isMac,
+              ctrlKey: !isMac,
               bubbles: true,
               cancelable: true,
-            });
-
-            // Create and dispatch keypress event
-            const keypressEvent = new KeyboardEvent('keypress', {
-              key: 'Enter',
-              code: 'Enter',
-              keyCode: 13,
-              which: 13,
-              bubbles: true,
-              cancelable: true,
-            });
-
-            // Create and dispatch keyup event
-            const keyupEvent = new KeyboardEvent('keyup', {
-              key: 'Enter',
-              code: 'Enter',
-              keyCode: 13,
-              which: 13,
-              bubbles: true,
-              cancelable: true,
-            });
+            };
+            const keydownEvent = new KeyboardEvent('keydown', keyOpts);
+            const keypressEvent = new KeyboardEvent('keypress', keyOpts);
+            const keyupEvent = new KeyboardEvent('keyup', keyOpts);
 
             // Dispatch all events in sequence
             chatInput.dispatchEvent(keydownEvent);

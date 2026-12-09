@@ -1181,7 +1181,36 @@ export function isDarkTheme(): boolean {
  * @param element The element to apply theme class to
  */
 export function applyThemeClass(element: HTMLElement): void {
-  const theme = detectTheme();
+  let theme = detectTheme();
+
+  if (theme !== 'dark' && element) {
+    const inDarkCode = !!element.closest?.('code-block, .code-block, .formatted-code-block-internal-container');
+    let hasDarkAncestor = inDarkCode;
+    if (!hasDarkAncestor && element.parentElement) {
+      let p: HTMLElement | null = element.parentElement;
+      for (let depth = 0; p && depth < 8; depth++) {
+        const m = window.getComputedStyle(p).backgroundColor.match(/rgba?((d+),s*(d+),s*(d+)(?:,s*([d.]+))?)/);
+        if (m) {
+          const alpha = m[4] === undefined ? 1 : parseFloat(m[4]);
+          if (alpha > 0.15) {
+            const lum = (0.299 * +m[1] + 0.587 * +m[2] + 0.114 * +m[3]) / 255;
+            if (lum < 0.45) hasDarkAncestor = true;
+            break;
+          }
+        }
+        p = p.parentElement;
+      }
+    }
+    if (hasDarkAncestor) {
+      theme = 'dark';
+    } else if (!element.isConnected && !element.dataset.mcpThemeDeferred) {
+      element.dataset.mcpThemeDeferred = '1';
+      requestAnimationFrame(() => {
+        delete element.dataset.mcpThemeDeferred;
+        if (element.isConnected) applyThemeClass(element);
+      });
+    }
+  }
 
   // Remove existing theme classes
   element.classList.remove('theme-light', 'theme-dark', 'theme-system');

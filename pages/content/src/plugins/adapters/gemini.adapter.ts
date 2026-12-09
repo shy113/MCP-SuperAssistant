@@ -33,7 +33,7 @@ export class GeminiAdapter extends BaseAdapterPlugin {
   // Legacy selectors as fallbacks (will be removed once config system is stable)
   private readonly fallbackSelectors = {
     CHAT_INPUT: 'div.ql-editor.textarea.new-input-ui p, .ql-editor p, div[contenteditable="true"]',
-    SUBMIT_BUTTON: 'button.mat-mdc-icon-button.send-button, button[aria-label*="Send"], button[data-testid="send-button"]',
+    SUBMIT_BUTTON: 'button.send-button:not(.stop), button.mat-mdc-icon-button.send-button:not(.stop), input-area-v2 button.send-button:not(.stop), button[aria-label*="发送"], button[aria-label*="提交"], button[aria-label*="Send"], button[aria-label*="Submit"], button[data-testid="send-button"], .input-area-container button[type="submit"], .text-input-field button[type="submit"]',
     FILE_UPLOAD_BUTTON: 'button[aria-label="Add files"], button[aria-label*="attach"]',
     FILE_INPUT: 'input[type="file"]',
     MAIN_PANEL: '.chat-web, .main-content, .conversation-container',
@@ -274,54 +274,146 @@ export class GeminiAdapter extends BaseAdapterPlugin {
 
     this.context.logger.debug('Attempting to submit Gemini chat input');
 
-    let submitButton: HTMLButtonElement | null = null;
+    const extraSelectors = [
+      'button.send-button:not(.stop)',
+      'button.mat-mdc-icon-button.send-button:not(.stop)',
+      'input-area-v2 button.send-button:not(.stop)',
+      'button[aria-label*="发送"]',
+      'button[aria-label*="提交"]',
+      'button[aria-label*="Send"]',
+      'button[aria-label*="Submit"]',
+      'button[data-testid="send-button"]',
+      '.input-area-container button[type="submit"]',
+      '.text-input-field button[type="submit"]',
+    ];
+    const cfgSelectors = (this.getSelector('submitButton') || '')
+      .split(',')
+      .map(s => s.trim())
+      .filter(Boolean);
+    const allSelectors = [...new Set([...cfgSelectors, ...extraSelectors])];
 
-    // Try multiple selectors for better compatibility
-    const selectors = this.getSelector('submitButton').split(', ');
-    for (const selector of selectors) {
-      submitButton = document.querySelector(selector.trim()) as HTMLButtonElement;
-      if (submitButton) {
-        this.context.logger.debug(`Found submit button using selector: ${selector.trim()}`);
-        break;
+    const isReadyButton = (btn: HTMLButtonElement | null): btn is HTMLButtonElement => {
+      if (!btn || btn.disabled || btn.getAttribute('aria-disabled') === 'true' || btn.classList.contains('stop')) {
+        return false;
       }
-    }
+      const label = (btn.getAttribute('aria-label') || '').toLowerCase();
+      if (label.includes('stop') || label.includes('停止')) return false;
+      const rect = btn.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    };
 
-    if (!submitButton) {
-      this.context.logger.error('Could not find Gemini submit button');
-      this.emitExecutionFailed('submitForm', 'Submit button not found');
-      return false;
-    }
+    const findReadyButton = (): { btn: HTMLButtonElement; selector: string } | null => {
+      for (const selector of allSelectors) {
+        try {
+          const candidates = document.querySelectorAll<HTMLButtonElement>(selector);
+          for (const btn of Array.from(candidates)) {
+            if (isReadyButton(btn)) return { btn, selector };
+          }
+        } catch {
+          // ignore invalid selector
+        }
+      }
+      const editor = document.querySelector<HTMLElement>(
+        'rich-textarea .ql-editor, .ql-editor[contenteditable="true"], div[contenteditable="true"]',
+      );
+      const area = editor?.closest('input-area-v2, .input-area-container, .text-input-field, .input-area, form') || editor?.parentElement;
+      if (area) {
+        const buttons = Array.from(area.querySelectorAll<HTMLButtonElement>('button')).filter(isReadyButton);
+        for (const btn of buttons.reverse()) {
+          const icon = btn.querySelector('mat-icon, svg');
+          const iconHint = (
+            icon?.getAttribute('fonticon') ||
+            icon?.getAttribute('data-mat-icon-name') ||
+            icon?.textContent ||
+            ''
+          ).toLowerCase();
+          if (iconHint.includes('send') || iconHint.includes('arrow_up')) {
+            return { btn, selector: 'area-icon-fallback' };
+          }
+        }
+      }
+      return null;
+    };
+
+    const getEditor = (): HTMLElement | null => {
+      const sels = (this.getSelector('chatInput') || '')
+        .split(',')
+        .map(s => s.trim())
+        .filter(Boolean);
+      for (const sel of [...sels, 'rich-textarea .ql-editor', '.ql-editor[contenteditable="true"]', 'div[contenteditable="true"]']) {
+        try {
+          const el = document.querySelector<HTMLElement>(sel);
+          if (el) return (el.closest('.ql-editor') as HTMLElement | null) || el;
+        } catch {
+          // ignore
+        }
+      }
+      return null;
+    };
+
+    const dispatchEnter = (): boolean => {
+      const editor = getEditor();
+      if (!editor) return false;
+      editor.focus();
+      for (const type of ['keydown', 'keypress', 'keyup'] as const) {
+        editor.dispatchEvent(
+          new KeyboardEvent(type, {
+            key: 'Enter',
+            code: 'Enter',
+            keyCode: 13,
+            which: 13,
+            bubbles: true,
+            cancelable: true,
+            composed: true,
+          }),
+        );
+      }
+      return true;
+    };
 
     try {
-      // Check if the button is disabled
-      if (submitButton.disabled) {
-        this.context.logger.warn('Gemini submit button is disabled');
-        this.emitExecutionFailed('submitForm', 'Submit button is disabled');
-        return false;
+      let found: { btn: HTMLButtonElement; selector: string } | null = null;
+      const deadline = Date.now() + 3000;
+      while (Date.now() < deadline) {
+        found = findReadyButton();
+        if (found) break;
+        await new Promise(resolve => setTimeout(resolve, 150));
       }
 
-      // Check if the button is visible and clickable
-      const rect = submitButton.getBoundingClientRect();
-      if (rect.width === 0 || rect.height === 0) {
-        this.context.logger.warn('Gemini submit button is not visible');
-        this.emitExecutionFailed('submitForm', 'Submit button is not visible');
-        return false;
+      if (found) {
+        this.context.logger.debug(`Found submit button using selector: ${found.selector}`);
+        const edBefore = getEditor();
+        const lenBefore = (edBefore?.textContent || '').trim().length;
+        found.btn.click();
+        await new Promise(resolve => setTimeout(resolve, 350));
+        const edAfter = getEditor();
+        const lenAfter = (edAfter?.textContent || '').trim().length;
+        if (lenBefore > 0 && lenAfter >= lenBefore) {
+          this.context.logger.warn('Gemini submit button click did not clear input, trying Enter key fallback');
+          dispatchEnter();
+        }
+        this.emitExecutionCompleted(
+          'submitForm',
+          { formElement: options?.formElement?.tagName || 'unknown' },
+          { success: true, method: 'submitButton.click', buttonSelector: found.selector },
+        );
+        this.context.logger.debug('Gemini chat input submitted successfully');
+        return true;
       }
 
-      // Click the submit button to send the message
-      submitButton.click();
+      this.context.logger.warn('Gemini submit button not found/ready within timeout, trying Enter key fallback');
+      if (dispatchEnter()) {
+        this.emitExecutionCompleted(
+          'submitForm',
+          { formElement: options?.formElement?.tagName || 'unknown' },
+          { success: true, method: 'enterKeyFallback' },
+        );
+        return true;
+      }
 
-      // Emit success event to the new event system
-      this.emitExecutionCompleted('submitForm', {
-        formElement: options?.formElement?.tagName || 'unknown'
-      }, {
-        success: true,
-        method: 'submitButton.click',
-        buttonSelector: selectors.find(s => document.querySelector(s.trim()) === submitButton)
-      });
-
-      this.context.logger.debug('Gemini chat input submitted successfully');
-      return true;
+      this.context.logger.error('Could not find Gemini submit button or input element');
+      this.emitExecutionFailed('submitForm', 'Submit button not found');
+      return false;
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       this.context.logger.error(`Error submitting Gemini chat input: ${errorMessage}`);

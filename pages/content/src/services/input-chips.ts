@@ -650,13 +650,34 @@ class InputChipManager {
     void this.adapter.submitForm?.();
   };
 
+  private matchesSubmitButton(e: Event, selector: string): boolean {
+    const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
+    for (const node of path) {
+      if (node instanceof Element && (node.matches(selector) || node.closest(selector))) {
+        return true;
+      }
+    }
+    const target = e.target as Element | null;
+    return !!target?.closest?.(selector);
+  }
+
+  private onPointerDown = (e: PointerEvent): void => {
+    if (!e.isTrusted || e.button !== 0) return;
+    if (!this.chips.length || this.flushing || !this.adapter) return;
+    const anchors = this.adapter.getChipAnchors?.();
+    if (!anchors) return;
+    if (!this.matchesSubmitButton(e, anchors.submitButtonSelector)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    void this.adapter.submitForm?.();
+  };
+
   private onClick = (e: MouseEvent): void => {
     if (!e.isTrusted) return;
     if (!this.chips.length || this.flushing || !this.adapter) return;
     const anchors = this.adapter.getChipAnchors?.();
     if (!anchors) return;
-    const target = e.target as Element | null;
-    if (!target?.closest?.(anchors.submitButtonSelector)) return;
+    if (!this.matchesSubmitButton(e, anchors.submitButtonSelector)) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     void this.adapter.submitForm?.();
@@ -665,6 +686,7 @@ class InputChipManager {
   private ensureListeners(): void {
     if (this.listenersAttached) return;
     document.addEventListener('keydown', this.onKeydown, true);
+    document.addEventListener('pointerdown', this.onPointerDown, true);
     document.addEventListener('click', this.onClick, true);
     this.listenersAttached = true;
   }
@@ -672,6 +694,7 @@ class InputChipManager {
   private removeListeners(): void {
     if (!this.listenersAttached) return;
     document.removeEventListener('keydown', this.onKeydown, true);
+    document.removeEventListener('pointerdown', this.onPointerDown, true);
     document.removeEventListener('click', this.onClick, true);
     this.listenersAttached = false;
   }
