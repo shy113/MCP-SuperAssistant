@@ -1189,7 +1189,7 @@ export function applyThemeClass(element: HTMLElement): void {
     if (!hasDarkAncestor && element.parentElement) {
       let p: HTMLElement | null = element.parentElement;
       for (let depth = 0; p && depth < 8; depth++) {
-        const m = window.getComputedStyle(p).backgroundColor.match(/rgba?((d+),s*(d+),s*(d+)(?:,s*([d.]+))?)/);
+        const m = window.getComputedStyle(p).backgroundColor.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
         if (m) {
           const alpha = m[4] === undefined ? 1 : parseFloat(m[4]);
           if (alpha > 0.15) {

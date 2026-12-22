@@ -431,7 +431,7 @@ export const containsJSONFunctionCalls = (block: HTMLElement): FunctionInfo => {
   }
 
   // Tighten check to avoid hijacking ordinary JSON blocks that merely contain a "type" field
-  const hasStreamingFuncCall = /["']type["']s*:s*["']function_ca/i.test(content);
+  const hasStreamingFuncCall = /["']type["']\s*:\s*["']function_ca/i.test(content);
   if (!(hasTypeField && (hasFunctionCall || hasStreamingFuncCall))) {
     if (CONFIG.debug) {
       logger.debug('[JSON Parser] Quick check failed - not JSON function call');

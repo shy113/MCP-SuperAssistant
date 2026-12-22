@@ -406,7 +406,7 @@ const McpToolsPanelContent = ({ isDark }: { isDark: boolean }) => {
                           key={origName}
                           className="mcp-tools-item-row"
                           onClick={() => toggleTool(origName)}
-                          title={tool.description ? `${origName}${tool.description}` : origName}
+                          title={tool.description ? `${origName}\n${tool.description}` : origName}
                           style={{
                             display: 'flex',
                             alignItems: 'center',
