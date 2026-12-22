@@ -12,9 +12,9 @@ import { createLogger } from '@extension/shared/lib/logger';
 const logger = createLogger('GeminiChatInputHandler');
 
 const SELECTORS = {
-  CHAT_INPUT: 'div.ql-editor.textarea.new-input-ui p',
-  SUBMIT_BUTTON: 'button.mat-mdc-icon-button.send-button',
-  FILE_UPLOAD_BUTTON: 'button[aria-label="Add files"]',
+  CHAT_INPUT: 'div.ql-editor.textarea.new-input-ui p, .ql-editor p, div[contenteditable="true"]',
+  SUBMIT_BUTTON: 'button.send-button:not(.stop), button.mat-mdc-icon-button.send-button:not(.stop), input-area-v2 button.send-button:not(.stop), button.submit:not(.stop), .send-button-container button:not(.stop), button[aria-label*="Send"], button[aria-label*="发送"], button[aria-label*="傳送"], button[aria-label*="提交"], button[aria-label*="Submit"], button[data-testid="send-button"], button:has(mat-icon[fonticon="send"]):not(.stop), button:has(mat-icon[data-mat-icon-name="send"]):not(.stop)',
+  FILE_UPLOAD_BUTTON: 'button[aria-label="Add files"], button[aria-label*="attach"], button[aria-label*="添加文件"], button[aria-label*="上传"], button[aria-label*="附加"]',
   FILE_INPUT: 'input[type="file"]',
   MAIN_PANEL: '.chat-web',
   DROP_ZONE: 'div[xapfileselectordropzone], .text-input-field, .input-area, .ql-editor',

@@ -33,8 +33,8 @@ export class GeminiAdapter extends BaseAdapterPlugin {
   // Legacy selectors as fallbacks (will be removed once config system is stable)
   private readonly fallbackSelectors = {
     CHAT_INPUT: 'div.ql-editor.textarea.new-input-ui p, .ql-editor p, div[contenteditable="true"]',
-    SUBMIT_BUTTON: 'button.send-button:not(.stop), button.mat-mdc-icon-button.send-button:not(.stop), input-area-v2 button.send-button:not(.stop), button[aria-label*="发送"], button[aria-label*="提交"], button[aria-label*="Send"], button[aria-label*="Submit"], button[data-testid="send-button"], .input-area-container button[type="submit"], .text-input-field button[type="submit"]',
-    FILE_UPLOAD_BUTTON: 'button[aria-label="Add files"], button[aria-label*="attach"]',
+    SUBMIT_BUTTON: 'button.send-button:not(.stop), button.mat-mdc-icon-button.send-button:not(.stop), input-area-v2 button.send-button:not(.stop), button.submit:not(.stop), .send-button-container button:not(.stop), button[aria-label*="发送"], button[aria-label*="傳送"], button[aria-label*="提交"], button[aria-label*="Send"], button[aria-label*="Submit"], button[data-testid="send-button"], button:has(mat-icon[fonticon="send"]):not(.stop), button:has(mat-icon[data-mat-icon-name="send"]):not(.stop), .input-area-container button[type="submit"], .text-input-field button[type="submit"]',
+    FILE_UPLOAD_BUTTON: 'button[aria-label="Add files"], button[aria-label*="attach"], button[aria-label*="添加文件"], button[aria-label*="上传"], button[aria-label*="附加"]',
     FILE_INPUT: 'input[type="file"]',
     MAIN_PANEL: '.chat-web, .main-content, .conversation-container',
     DROP_ZONE: 'div[xapfileselectordropzone], .text-input-field, .input-area, .ql-editor, .chat-input-container',
@@ -226,10 +226,17 @@ export class GeminiAdapter extends BaseAdapterPlugin {
       // Append the text to the original value on a new line if there's existing content
       const newContent = originalValue ? originalValue + '\n' + text : text;
       targetElement.textContent = newContent;
+      const qlEditor = targetElement.closest('.ql-editor') as HTMLElement | null;
+      if (qlEditor) {
+        qlEditor.classList.remove('ql-blank');
+      }
 
       // Dispatch events to simulate user typing for better compatibility
-      targetElement.dispatchEvent(new Event('input', { bubbles: true }));
+      targetElement.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
       targetElement.dispatchEvent(new Event('change', { bubbles: true }));
+      if (qlEditor && qlEditor !== targetElement) {
+        qlEditor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+      }
       targetElement.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true }));
       targetElement.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true }));
 
@@ -278,8 +285,13 @@ export class GeminiAdapter extends BaseAdapterPlugin {
       'button.send-button:not(.stop)',
       'button.mat-mdc-icon-button.send-button:not(.stop)',
       'input-area-v2 button.send-button:not(.stop)',
+      'button.submit:not(.stop)',
+      '.send-button-container button:not(.stop)',
       'button[aria-label*="发送"]',
+      'button[aria-label*="傳送"]',
       'button[aria-label*="提交"]',
+      'button:has(mat-icon[fonticon="send"]):not(.stop)',
+      'button:has(mat-icon[data-mat-icon-name="send"]):not(.stop)',
       'button[aria-label*="Send"]',
       'button[aria-label*="Submit"]',
       'button[data-testid="send-button"]',
